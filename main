@@ -1,0 +1,150 @@
+#include <iostream>
+#include <fstream>
+#include <string>
+
+class DataSource {
+public:
+    virtual void writeData(const std::string& data) = 0;
+    virtual std::string readData() = 0;
+    virtual ~DataSource() {}
+};
+
+class FileDataSource : public DataSource {
+private:
+    std::string filename;
+
+public:
+    FileDataSource(const std::string& name) : filename(name) {}
+
+    void writeData(const std::string& data) override {
+        std::ofstream file(filename);
+        file << data;
+        file.close();
+    }
+
+    std::string readData() override {
+        std::ifstream file(filename);
+        std::string data((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+        file.close();
+        return data;
+    }
+};
+
+class DataSourceDecorator : public DataSource {
+protected:
+    DataSource* wrappee;
+
+public:
+    DataSourceDecorator(DataSource* source) : wrappee(source) {}
+
+    void writeData(const std::string& data) override {
+        wrappee->writeData(data);
+    }
+
+    std::string readData() override {
+        return wrappee->readData();
+    }
+
+    ~DataSourceDecorator() {
+        delete wrappee;
+    }
+};
+
+class EncryptionDecorator : public DataSourceDecorator {
+private:
+    char key = 'K';
+
+    std::string xorCipher(const std::string& data) {
+        std::string result = data;
+        for (char& c : result) {
+            c ^= key;
+        }
+        return result;
+    }
+
+public:
+    EncryptionDecorator(DataSource* source) : DataSourceDecorator(source) {}
+
+    void writeData(const std::string& data) override {
+        std::string encrypted = xorCipher(data);
+        wrappee->writeData(encrypted);
+    }
+
+    std::string readData() override {
+        std::string data = wrappee->readData();
+        return xorCipher(data);
+    }
+};
+
+class CompressionDecorator : public DataSourceDecorator {
+private:
+    std::string compress(const std::string& data) {
+        std::string result;
+        int count = 1;
+        for (size_t i = 0; i < data.size(); i++) {
+            if (i + 1 < data.size() && data[i] == data[i + 1]) {
+                count++;
+            } else {
+                result += data[i];
+                result += std::to_string(count);
+                count = 1;
+            }
+        }
+        return result;
+    }
+
+    std::string decompress(const std::string& data) {
+        std::string result;
+        size_t i = 0;
+        while (i < data.size()) {
+            char ch = data[i];
+            i++;
+            std::string numStr;
+            while (i < data.size() && isdigit(data[i])) {
+                numStr += data[i];
+                i++;
+            }
+            int count = std::stoi(numStr);
+            result.append(count, ch);
+        }
+        return result;
+    }
+
+public:
+    CompressionDecorator(DataSource* source) : DataSourceDecorator(source) {}
+
+    void writeData(const std::string& data) override {
+        std::string compressed = compress(data);
+        wrappee->writeData(compressed);
+    }
+
+    std::string readData() override {
+        std::string data = wrappee->readData();
+        return decompress(data);
+    }
+};
+
+int main() {
+    std::string salaryRecords = "aaabbbcccddd";
+
+    DataSource* source = new FileDataSource("somefile.dat");
+    source->writeData(salaryRecords);
+    std::cout << "Записаны обычные данные." << std::endl;
+
+    source = new CompressionDecorator(source);
+    source->writeData(salaryRecords);
+    std::cout << "Записаны сжатые данные." << std::endl;
+
+    source = new EncryptionDecorator(source);
+    // Теперь source = Encryption > Compression > FileDataSource
+    source->writeData(salaryRecords);
+    std::cout << "Записаны сжатые и зашифрованные данные." << std::endl;
+
+    std::string result = source->readData();
+    std::cout << "Прочитано после расшифровки и распаковки: " << result << std::endl;
+
+    delete source; //
+
+    return 0;
+}
